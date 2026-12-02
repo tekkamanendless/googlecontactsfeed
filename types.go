@@ -2,16 +2,39 @@ package googlecontactsfeed
 
 import (
 	"encoding/xml"
+	"fmt"
 	"time"
 )
 
+// QueryTimestamp is a timestamp that can be used in query parameters.
+//
+// This is used to format the timestamp in the RFC3339 format.
+type QueryTimestamp time.Time
+
+var _ (fmt.Stringer) = (*QueryTimestamp)(nil)
+
+// String implements the fmt.Stringer interface.
+func (t QueryTimestamp) String() string {
+	return time.Time(t).Format(time.RFC3339)
+}
+
+// ErrorResponse is the error response from the Google Contacts API.
+type ErrorResponse struct {
+	Error struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Status  string `json:"status"`
+	} `json:"error"`
+}
+
+// ContactFeed is the feed of contacts from the Google Contacts API.
 type ContactFeed struct {
 	XMLName     xml.Name  `xml:"feed"`
 	ID          string    `xml:"id"`
 	Updated     time.Time `xml:"updated"`
 	Category    Category  `xml:"category"`
 	Title       string    `xml:"title"`
-	Link        []Link    `xml:"link"`
+	Links       []Link    `xml:"link"`
 	AuthorName  string    `xml:"author>name"`
 	AuthorEmail string    `xml:"author>email"`
 	Generator   struct {
@@ -25,6 +48,19 @@ type ContactFeed struct {
 	Entries                []GoogleContact `xml:"entry"`
 }
 
+// NextPageURL returns the next page URL for the feed.
+//
+// This URL can be used to get the next page of contacts.
+func (f *ContactFeed) NextPageURL() string {
+	for _, link := range f.Links {
+		if link.Rel == "next" {
+			return link.Href
+		}
+	}
+	return ""
+}
+
+// GoogleContact is the contact from the Google Contacts API.
 type GoogleContact struct {
 	XMLName              xml.Name           `xml:"entry"`
 	ID                   string             `xml:"id,omitempty"`

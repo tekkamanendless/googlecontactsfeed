@@ -1,24 +1,21 @@
 package googlecontactsfeed
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
-	"strconv"
-	"time"
 
 	"github.com/tekkamanendless/httperror"
+	"github.com/tekkamanendless/restapiclient"
 )
 
 // Client is a client for the legacy Google Contacts API.
 type Client struct {
-	config ClientConfig
+	config     ClientConfig
+	restClient restapiclient.Client
 }
 
 // NewClient creates a new Client.
@@ -29,104 +26,66 @@ func NewClient(opts ...ClientOption) *Client {
 	for _, opt := range opts {
 		opt(&config)
 	}
-	return &Client{config: config}
-}
 
-// ClientConfig is the configuration for the Client.
-type ClientConfig struct {
-	Domain      string
-	HTTPClient  *http.Client
-	AccessToken string
-}
+	restOptions := []restapiclient.Option{
+		restapiclient.OptionBaseURL("https://www.google.com/m8/feeds/contacts"),
+		restapiclient.OptionHTTPClient(config.HTTPClient),
+		restapiclient.OptionErrorHandler(func(response *http.Response) error {
+			body, err := io.ReadAll(response.Body)
+			if err != nil {
+				return nil // Use the original error.
+			}
 
-// ClientOption is a function that configures the Client.
-type ClientOption func(*ClientConfig)
+			var errorResponse ErrorResponse
+			err = json.Unmarshal(body, &errorResponse)
+			if err != nil {
+				return nil // Use the original error.
+			}
+			return fmt.Errorf("%w: %s: %s", httperror.ErrorFromStatus(response.StatusCode), errorResponse.Error.Status, errorResponse.Error.Message)
+		}),
+	}
+	if config.AccessToken != "" {
+		restOptions = append(restOptions, restapiclient.OptionHeader("Authorization", "Bearer "+config.AccessToken))
+	}
 
-// WithAccessToken sets the access token for the Client.
-func WithAccessToken(accessToken string) ClientOption {
-	return func(c *ClientConfig) {
-		c.AccessToken = accessToken
+	return &Client{
+		config:     config,
+		restClient: restapiclient.New(restOptions...),
 	}
 }
 
-// WithDomain sets the domain for the Client.
-func WithDomain(domain string) ClientOption {
-	return func(c *ClientConfig) {
-		c.Domain = domain
-	}
+type UseXMLPrefix struct {
+	_ string "api:\"bodyprefix:<?xml version=\\\"1.0\\\" encoding=\\\"UTF-8\\\"?>\\n\""
 }
 
-// WithHTTPClient sets the HTTP client for the Client.
-func WithHTTPClient(httpClient *http.Client) ClientOption {
-	return func(c *ClientConfig) {
-		c.HTTPClient = httpClient
-	}
-}
-
-// GetContactsOptions is the options for the GetContacts method.
-//
-// See: https://developers.google.com/workspace/admin/domain-shared-contacts/contacts-query-parameters
-type GetContactsOptions struct {
-	MaxResults  uint      `query:"max-results"`
-	StartIndex  uint      `query:"start-index"`
-	UpdatedMin  time.Time `query:"updated-min"`
-	OrderBy     string    `query:"orderby"`
-	ShowDeleted bool      `query:"showdeleted"`
-	SortOrder   string    `query:"sortorder"`
-}
-
-// ErrorResponse is the error response from the Google Contacts API.
-type ErrorResponse struct {
-	Error struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-		Status  string `json:"status"`
-	} `json:"error"`
+type CreateContactInput struct {
+	_      string `api:"httppath:/{domain}/full"`
+	_      string `api:"method:POST"`
+	_      string `header:"GData-Version:3.0"`
+	_      string `header:"Content-Type:application/atom+xml"`
+	Domain string `path:"domain"`
+	UseXMLPrefix
+	Body GoogleContact `api:"body"`
 }
 
 // CreateContact creates a new contact in the Google Contacts API.
 func (c *Client) CreateContact(ctx context.Context, contact GoogleContact) error {
-	contents, err := xml.Marshal(contact)
+	input := CreateContactInput{
+		Domain: c.config.Domain,
+		Body:   contact,
+	}
+
+	err := c.restClient.DoFull(ctx, input, nil)
 	if err != nil {
-		return fmt.Errorf("could not marshal contact: %w", err)
+		return fmt.Errorf("could not create contact: %w", err)
 	}
-	slog.DebugContext(ctx, fmt.Sprintf("Contents: %s", string(contents)))
-
-	payload := xml.Header + string(contents)
-	slog.DebugContext(ctx, fmt.Sprintf("Payload: %s", payload))
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.google.com/m8/feeds/contacts/"+c.config.Domain+"/full", bytes.NewReader([]byte(payload)))
-	if err != nil {
-		return fmt.Errorf("could not create request: %w", err)
-	}
-
-	request.Header.Set("GData-Version", "3.0")
-	if c.config.AccessToken != "" {
-		request.Header.Set("Authorization", "Bearer "+c.config.AccessToken)
-	}
-
-	response, err := c.config.HTTPClient.Do(request)
-	if err != nil {
-		return fmt.Errorf("could not do request: %w", err)
-	}
-	defer response.Body.Close()
-
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		return fmt.Errorf("could not read body: %w", err)
-	}
-	slog.DebugContext(ctx, fmt.Sprintf("Body: %s", string(body)))
-
-	if response.StatusCode >= 400 {
-		var errorResponse ErrorResponse
-		err = json.Unmarshal(body, &errorResponse)
-		if err != nil {
-			return httperror.ErrorFromStatus(response.StatusCode)
-		}
-		return fmt.Errorf("%w: %s: %s", httperror.ErrorFromStatus(response.StatusCode), errorResponse.Error.Status, errorResponse.Error.Message)
-	}
-
 	return nil
+}
+
+type DeleteContactInput struct {
+	EditURL string `api:"httppath"`
+	_       string `api:"method:DELETE"`
+	_       string `header:"GData-Version:3.0"`
 }
 
 // DeleteContact deletes a contact from the Google Contacts API.
@@ -146,39 +105,35 @@ func (c *Client) DeleteContact(ctx context.Context, contact GoogleContact) error
 //
 // If you have a GoogleContact, you can use the `DeleteContact` method instead.
 func (c *Client) DeleteContactByURL(ctx context.Context, editURL string) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, editURL, nil)
+	input := DeleteContactInput{
+		EditURL: editURL,
+	}
+
+	err := c.restClient.DoFull(ctx, input, nil)
 	if err != nil {
-		panic(fmt.Sprintf("Could not create request: %v", err))
+		return fmt.Errorf("could not delete contact: %w", err)
 	}
-
-	request.Header.Set("GData-Version", "3.0")
-	if c.config.AccessToken != "" {
-		request.Header.Set("Authorization", "Bearer "+c.config.AccessToken)
-	}
-
-	response, err := c.config.HTTPClient.Do(request)
-	if err != nil {
-		return fmt.Errorf("could not do request: %w", err)
-	}
-	defer response.Body.Close()
-
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		return fmt.Errorf("could not read body: %w", err)
-	}
-
-	if response.StatusCode >= 400 {
-		var errorResponse ErrorResponse
-		err = json.Unmarshal(body, &errorResponse)
-		if err != nil {
-			return httperror.ErrorFromStatus(response.StatusCode)
-		}
-		return fmt.Errorf("%w: %s: %s", httperror.ErrorFromStatus(response.StatusCode), errorResponse.Error.Status, errorResponse.Error.Message)
-	}
-
-	slog.DebugContext(ctx, fmt.Sprintf("Body: %s", string(body)))
 	return nil
+}
 
+type GetContactsInput struct {
+	_                  string `api:"httppath:/{domain}/full"`
+	_                  string `api:"method:GET"`
+	_                  string `header:"GData-Version:3.0"`
+	Domain             string `path:"domain"`
+	GetContactsOptions        // Roll in the query parameters.
+}
+
+// GetContactsOptions is the options for the GetContacts method.
+//
+// See: https://developers.google.com/workspace/admin/domain-shared-contacts/contacts-query-parameters
+type GetContactsOptions struct {
+	MaxResults  uint           `query:"max-results,omitempty"`
+	StartIndex  uint           `query:"start-index,omitempty"`
+	UpdatedMin  QueryTimestamp `query:"updated-min,omitempty"`
+	OrderBy     string         `query:"orderby,omitempty"`
+	ShowDeleted bool           `query:"showdeleted,omitempty"`
+	SortOrder   string         `query:"sortorder,omitempty"`
 }
 
 // GetContacts gets the contacts from the Google Contacts API.
@@ -191,89 +146,42 @@ func (c *Client) DeleteContactByURL(ctx context.Context, editURL string) error {
 func (c *Client) GetContacts(ctx context.Context, GetContactsOptions GetContactsOptions) ([]GoogleContact, error) {
 	var contacts []GoogleContact
 
-	values := url.Values{}
-	if GetContactsOptions.MaxResults > 0 {
-		values.Add("max-results", strconv.Itoa(int(GetContactsOptions.MaxResults)))
+	input := GetContactsInput{
+		Domain:             c.config.Domain,
+		GetContactsOptions: GetContactsOptions,
 	}
-	if GetContactsOptions.StartIndex > 0 {
-		values.Add("start-index", strconv.Itoa(int(GetContactsOptions.StartIndex)))
+	var feed ContactFeed
+	err := c.restClient.DoFull(ctx, input, &feed)
+	if err != nil {
+		return nil, fmt.Errorf("could not get contacts: %w", err)
 	}
-	if !GetContactsOptions.UpdatedMin.IsZero() {
-		values.Add("updated-min", GetContactsOptions.UpdatedMin.Format(time.RFC3339))
-	}
-	if GetContactsOptions.OrderBy != "" {
-		values.Add("orderby", GetContactsOptions.OrderBy)
-	}
-	if GetContactsOptions.ShowDeleted {
-		values.Add("showdeleted", "true")
-	}
-	if GetContactsOptions.SortOrder != "" {
-		values.Add("sortorder", GetContactsOptions.SortOrder)
-	}
+	contacts = append(contacts, feed.Entries...)
 
-	nextPageURL := "https://www.google.com/m8/feeds/contacts/" + c.config.Domain + "/full"
-	if len(values) > 0 {
-		nextPageURL += "?" + values.Encode()
-	}
-	for page := 0; nextPageURL != ""; page++ {
-		err := func() error {
-			slog.DebugContext(ctx, fmt.Sprintf("Getting Google contacts: %s", nextPageURL))
-			request, err := http.NewRequestWithContext(ctx, http.MethodGet, nextPageURL, nil)
-			if err != nil {
-				return fmt.Errorf("could not create request: %w", err)
-			}
+	// Handle pagination.
+	nextPageURL := feed.NextPageURL()
+	page := 1
+	for nextPageURL != "" {
+		page++
+		slog.DebugContext(ctx, fmt.Sprintf("Getting Google contacts (page %d): %s", page, nextPageURL))
 
-			request.Header.Set("GData-Version", "3.0")
-			if c.config.AccessToken != "" {
-				request.Header.Set("Authorization", "Bearer "+c.config.AccessToken)
-			}
-
-			response, err := c.config.HTTPClient.Do(request)
-			if err != nil {
-				return fmt.Errorf("could not do request: %w", err)
-			}
-			defer response.Body.Close()
-
-			body, err := io.ReadAll(response.Body)
-			if err != nil {
-				return fmt.Errorf("could not read body: %w", err)
-			}
-
-			slog.DebugContext(ctx, fmt.Sprintf("Body: %s", string(body)))
-
-			if response.StatusCode >= 400 {
-				var errorResponse ErrorResponse
-				err = json.Unmarshal(body, &errorResponse)
-				if err != nil {
-					return httperror.ErrorFromStatus(response.StatusCode)
-				}
-				return fmt.Errorf("%w: %s: %s", httperror.ErrorFromStatus(response.StatusCode), errorResponse.Error.Status, errorResponse.Error.Message)
-			}
-
-			var feed ContactFeed
-			err = xml.Unmarshal(body, &feed)
-			if err != nil {
-				return fmt.Errorf("could not unmarshal feed: %w", err)
-			}
-			slog.DebugContext(ctx, fmt.Sprintf("Feed: %+v", feed))
-			//spew.Dump(feed)
-
-			contacts = append(contacts, feed.Entries...)
-
-			nextPageURL = ""
-			for _, link := range feed.Link {
-				if link.Rel == "next" {
-					nextPageURL = link.Href
-					break
-				}
-			}
-			return nil
-		}()
+		var pageFeed ContactFeed
+		err := c.restClient.Do(ctx, http.MethodGet, nextPageURL, nil, &pageFeed)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("could not get contacts (page %d): %w", page, err)
 		}
+		contacts = append(contacts, pageFeed.Entries...)
+		nextPageURL = pageFeed.NextPageURL()
 	}
 	return contacts, nil
+}
+
+type PutContactInput struct {
+	EditURL string `api:"httppath"`
+	_       string `api:"method:PUT"`
+	_       string `header:"GData-Version:3.0"`
+	_       string `header:"Content-Type:application/atom+xml"`
+	UseXMLPrefix
+	Body GoogleContact `api:"body"`
 }
 
 // PutContact updates a contact in the Google Contacts API.
@@ -283,43 +191,14 @@ func (c *Client) PutContact(ctx context.Context, contact GoogleContact) error {
 		return fmt.Errorf("could not find edit URL for contact %s", contact.ID)
 	}
 
-	contents, err := xml.Marshal(contact)
+	input := PutContactInput{
+		EditURL: editURL,
+		Body:    contact,
+	}
+
+	err := c.restClient.DoFull(ctx, input, nil)
 	if err != nil {
-		panic(fmt.Sprintf("Could not marshal contact: %v", err))
-	}
-	slog.DebugContext(ctx, fmt.Sprintf("Contents: %s", string(contents)))
-
-	payload := xml.Header + string(contents)
-	slog.DebugContext(ctx, fmt.Sprintf("Payload: %s", payload))
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodPut, editURL, bytes.NewReader([]byte(payload)))
-	if err != nil {
-		return fmt.Errorf("could not create request: %w", err)
-	}
-
-	request.Header.Set("GData-Version", "3.0")
-	if c.config.AccessToken != "" {
-		request.Header.Set("Authorization", "Bearer "+c.config.AccessToken)
-	}
-
-	response, err := c.config.HTTPClient.Do(request)
-	if err != nil {
-		return fmt.Errorf("could not do request: %w", err)
-	}
-	defer response.Body.Close()
-
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		return fmt.Errorf("could not read body: %w", err)
-	}
-
-	if response.StatusCode >= 400 {
-		var errorResponse ErrorResponse
-		err = json.Unmarshal(body, &errorResponse)
-		if err != nil {
-			return httperror.ErrorFromStatus(response.StatusCode)
-		}
-		return fmt.Errorf("%w: %s: %s", httperror.ErrorFromStatus(response.StatusCode), errorResponse.Error.Status, errorResponse.Error.Message)
+		return fmt.Errorf("could not update contact: %w", err)
 	}
 
 	return nil
