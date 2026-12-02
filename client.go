@@ -171,7 +171,7 @@ func (c *Client) GetContacts(ctx context.Context, GetContactsOptions GetContacts
 		slog.DebugContext(ctx, fmt.Sprintf("Getting Google contacts (page %d): %s", page, nextPageURL))
 
 		var pageFeed ContactFeed
-		err := c.restClient.Do(ctx, http.MethodGet, nextPageURL, nil, &pageFeed)
+		err := c.restClient.Do(ctx, http.MethodGet, nextPageURL, nil, &pageFeed, restapiclient.OptionHeader("GData-Version", "3.0"))
 		if err != nil {
 			return nil, fmt.Errorf("could not get contacts (page %d): %w", page, err)
 		}
