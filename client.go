@@ -60,13 +60,15 @@ type UseXMLPrefix struct {
 
 type CreateContactInput struct {
 	_      string `api:"httppath:/{domain}/full"`
-	_      string `api:"method:POST"`
+	_      string `api:"httpmethod:POST"`
 	_      string `header:"GData-Version:3.0"`
 	_      string `header:"Content-Type:application/atom+xml"`
 	Domain string `path:"domain"`
 	UseXMLPrefix
 	Body GoogleContact `api:"body"`
 }
+
+var _ = restapiclient.MustValidateRequestInput[CreateContactInput]()
 
 // CreateContact creates a new contact in the Google Contacts API.
 func (c *Client) CreateContact(ctx context.Context, contact GoogleContact) error {
@@ -84,9 +86,11 @@ func (c *Client) CreateContact(ctx context.Context, contact GoogleContact) error
 
 type DeleteContactInput struct {
 	EditURL string `api:"httppath"`
-	_       string `api:"method:DELETE"`
+	_       string `api:"httpmethod:DELETE"`
 	_       string `header:"GData-Version:3.0"`
 }
+
+var _ = restapiclient.MustValidateRequestInput[DeleteContactInput]()
 
 // DeleteContact deletes a contact from the Google Contacts API.
 //
@@ -118,11 +122,13 @@ func (c *Client) DeleteContactByURL(ctx context.Context, editURL string) error {
 
 type GetContactsInput struct {
 	_                  string `api:"httppath:/{domain}/full"`
-	_                  string `api:"method:GET"`
+	_                  string `api:"httpmethod:GET"`
 	_                  string `header:"GData-Version:3.0"`
 	Domain             string `path:"domain"`
 	GetContactsOptions        // Roll in the query parameters.
 }
+
+var _ = restapiclient.MustValidateRequestInput[GetContactsInput]()
 
 // GetContactsOptions is the options for the GetContacts method.
 //
@@ -177,12 +183,14 @@ func (c *Client) GetContacts(ctx context.Context, GetContactsOptions GetContacts
 
 type PutContactInput struct {
 	EditURL string `api:"httppath"`
-	_       string `api:"method:PUT"`
+	_       string `api:"httpmethod:PUT"`
 	_       string `header:"GData-Version:3.0"`
 	_       string `header:"Content-Type:application/atom+xml"`
 	UseXMLPrefix
 	Body GoogleContact `api:"body"`
 }
+
+var _ = restapiclient.MustValidateRequestInput[PutContactInput]()
 
 // PutContact updates a contact in the Google Contacts API.
 func (c *Client) PutContact(ctx context.Context, contact GoogleContact) error {
