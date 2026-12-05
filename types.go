@@ -24,7 +24,7 @@ type PresenceBool bool
 // MarshalXML implements the xml.Marshaler interface.
 func (b PresenceBool) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
 	if bool(b) {
-		return e.EncodeToken(start)
+		return e.EncodeElement(bool(b), start)
 	}
 	return nil
 }
@@ -46,7 +46,7 @@ type ErrorResponse struct {
 
 // ContactFeed is the feed of contacts from the Google Contacts API.
 type ContactFeed struct {
-	XMLName     xml.Name  `xml:"feed"`
+	XMLName     xml.Name  `xml:"http://www.w3.org/2005/Atom feed"`
 	ID          string    `xml:"id"`
 	Updated     time.Time `xml:"updated"`
 	Category    Category  `xml:"category"`

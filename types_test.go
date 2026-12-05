@@ -44,6 +44,16 @@ func TestGoogleContact(t *testing.T) {
 		require.Equal(t, "Doe", contact.Name.FamilyName)
 		require.Equal(t, "John Doe", contact.Name.FullName)
 		assert.Equal(t, "https://www.google.com/m8/feeds/contacts/example.com/full/700186ea8a132f05/1796447419687974", contact.EditURL())
+
+		t.Run("Reencode", func(t *testing.T) {
+			reencoded, err := xml.Marshal(feed)
+			require.NoError(t, err)
+
+			var vreencodedFeed ContactFeed
+			err = xml.Unmarshal(reencoded, &vreencodedFeed)
+			require.NoError(t, err)
+			assert.Equal(t, feed, vreencodedFeed)
+		})
 	})
 	t.Run("Deleted", func(t *testing.T) {
 		contents := strings.TrimSpace(`
@@ -72,5 +82,15 @@ func TestGoogleContact(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, bool(contact.Deleted))
 		assert.Equal(t, "https://www.google.com/m8/feeds/contacts/example.com/full/700186ea8a132f05/1796447419687974", contact.EditURL())
+
+		t.Run("Reencode", func(t *testing.T) {
+			reencoded, err := xml.Marshal(feed)
+			require.NoError(t, err)
+
+			var vreencodedFeed ContactFeed
+			err = xml.Unmarshal(reencoded, &vreencodedFeed)
+			require.NoError(t, err)
+			assert.Equal(t, feed, vreencodedFeed)
+		})
 	})
 }
