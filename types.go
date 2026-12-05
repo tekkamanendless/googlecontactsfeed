@@ -18,6 +18,23 @@ func (t QueryTimestamp) String() string {
 	return time.Time(t).Format(time.RFC3339)
 }
 
+// PresenceBool is a boolean that is only present if the value is true.
+type PresenceBool bool
+
+// MarshalXML implements the xml.Marshaler interface.
+func (b PresenceBool) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	if bool(b) {
+		return e.EncodeElement(bool(b), start)
+	}
+	return nil
+}
+
+// UnmarshalXML implements the xml.Unmarshaler interface.
+func (b *PresenceBool) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	*b = true
+	return d.Skip()
+}
+
 // ErrorResponse is the error response from the Google Contacts API.
 type ErrorResponse struct {
 	Error struct {
@@ -29,7 +46,7 @@ type ErrorResponse struct {
 
 // ContactFeed is the feed of contacts from the Google Contacts API.
 type ContactFeed struct {
-	XMLName     xml.Name  `xml:"feed"`
+	XMLName     xml.Name  `xml:"http://www.w3.org/2005/Atom feed"`
 	ID          string    `xml:"id"`
 	Updated     time.Time `xml:"updated"`
 	Category    Category  `xml:"category"`
@@ -68,7 +85,7 @@ type GoogleContact struct {
 	Category             Category           `xml:"category"`
 	Title                string             `xml:"title,omitempty"` // This is read-only.
 	Links                []Link             `xml:"link"`
-	Deleted              bool               `xml:"http://schemas.google.com/g/2005 deleted,omitempty"` // This will be set if "showdeleted" is true and the contact was deleted.
+	Deleted              PresenceBool       `xml:"http://schemas.google.com/g/2005 deleted,omitempty"` // This will be set if "showdeleted" is true and the contact was deleted.
 	Name                 GDName             `xml:"http://schemas.google.com/g/2005 name"`
 	GDEmails             []GDEmail          `xml:"http://schemas.google.com/g/2005 email"`
 	GDPhoneNumbers       []GDPhoneNumber    `xml:"http://schemas.google.com/g/2005 phoneNumber"`
